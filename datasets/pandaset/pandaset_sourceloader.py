@@ -14,6 +14,7 @@ from tqdm import tqdm, trange
 from datasets.base.scene_dataset import ModelType
 from datasets.base.lidar_source import SceneLidarSource
 from datasets.base.pixel_source import CameraData, ScenePixelSource
+from copy import deepcopy
 
 logger = logging.getLogger()
     
@@ -390,6 +391,7 @@ class PandaLiDARSource(SceneLidarSource):
         Load the lidar data of the dataset from the filelist.
         """
         origins, directions, ranges, laser_ids = [], [], [], []
+        intensities = []
         # we simplify timestamps as the time indices
         timesteps = []
 
@@ -420,6 +422,7 @@ class PandaLiDARSource(SceneLidarSource):
             # NOTE: here we use the pesudo origins, TODO: consider a more accurate way
             lidar_origins = torch.zeros_like(lidar_points)
             lidar_ids = torch.from_numpy(lidar_info[:, 4]).float()
+            intensity = torch.from_numpy(lidar_info[:, 3]).float()
 
             # transform lidar points from lidar coordinate system to world coordinate system
             lidar_origins = (
@@ -444,6 +447,7 @@ class PandaLiDARSource(SceneLidarSource):
             laser_ids.append(lidar_ids)
             # we use time indices as the timestamp
             timesteps.append(lidar_timestamp)
+            intensities.append(intensity)
 
         logger.info(
             f"Number of lidar rays: {accumulated_num_rays} "
@@ -452,6 +456,11 @@ class PandaLiDARSource(SceneLidarSource):
         )
         logger.info("Filter condition:")
         logger.info(f"  only_use_360_lidar: {self.data_cfg.only_use_360_lidar}")
+
+        self.origins_per_frame = deepcopy(origins)
+        self.directions_per_frame = deepcopy(directions)
+        self.ranges_per_frame = deepcopy(ranges)
+        self.intensities_per_frame = deepcopy(intensities)
 
         self.origins = torch.cat(origins, dim=0)
         self.directions = torch.cat(directions, dim=0)

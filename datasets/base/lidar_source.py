@@ -38,6 +38,11 @@ class SceneLidarSource(abc.ABC):
     cached_directions: Tensor = None
     cached_ranges: Tensor = None
     cached_normalized_timestamps: Tensor = None
+    origins_per_frame : list[Tensor] = None
+    directions_per_frame : list[Tensor] = None
+    ranges_per_frame : list[Tensor] = None
+    intensities_per_frame : list[Tensor] = None
+    raw_lidar_points_per_frame : list[Tensor] = None
 
     def __init__(
         self,
@@ -147,6 +152,29 @@ class SceneLidarSource(abc.ABC):
         """
         return self.origins + self.directions * self.ranges
     
+    @property
+    def pts_xyzi_per_frame(self) -> list[Tensor]:
+        """
+        Returns:
+            the xyz coordinates of the lidar points.
+            shape: (num_lidar_points, 3)
+        """
+        for origin, direction, range, intensity in zip(self.origins_per_frame, self.directions_per_frame, self.ranges_per_frame, self.intensities_per_frame):
+            yield torch.cat([(origin + direction * range) , intensity[..., None]], dim=1)
+    
+    @property
+    def raw_xyzi_per_frame_lidarcoords(self) -> list[Tensor]:
+        """
+        Returns:
+            the raw xyz coordinates of the lidar points before transformation.
+            shape: (num_lidar_points, 3)
+        """
+        if self.raw_lidar_points_per_frame is None:
+            return None
+        else :
+            for raw_lidar_points, intensity in zip(self.raw_lidar_points_per_frame, self.intensities_per_frame):
+                yield torch.cat([raw_lidar_points , intensity[..., None]], dim=1)
+
     @property
     def num_points(self) -> int:
         """

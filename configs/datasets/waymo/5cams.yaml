@@ -34,7 +34,7 @@ data:
     load_lidar: True # whether to load lidar
     only_use_top_lidar: False # whether to only use the top lidar
     truncated_max_range: 80 # max range for truncated lidar in a ego-centric coordinate system
-    truncated_min_range: -2 # min range for truncated lidar in a ego-centric coordinate system.
+    truncated_min_range: -80 # min range for truncated lidar in a ego-centric coordinate system.
     # ---- compute aabb from lidar ---- #
     # if load_lidar is True, we compute aabb from lidar, otherwise we compute aabb from cameras
     # 1) downsample lidar by random sampling to 1/lidar_downsample_factor number of points

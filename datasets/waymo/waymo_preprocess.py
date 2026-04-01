@@ -19,7 +19,7 @@ from tqdm import tqdm
 from waymo_open_dataset import label_pb2
 from waymo_open_dataset.protos import camera_segmentation_pb2 as cs_pb2
 from waymo_open_dataset.utils import box_utils
-from waymo_open_dataset.utils.frame_utils import parse_range_image_and_camera_projection
+from waymo_open_dataset.utils.frame_utils import parse_range_image_and_camera_projection, convert_range_image_to_point_cloud
 
 from datasets.tools.multiprocess_utils import track_parallel_progress
 from .waymo_utils import (
@@ -160,6 +160,7 @@ class WaymoProcessor(object):
                 self.save_dynamic_mask(frame, file_idx, frame_idx, class_valid='vehicle')                
             if frame_idx == 0:
                 self.save_interested_labels(frame, file_idx)
+            self.debug(frame, file_idx, frame_idx)
         if "objects" in self.process_keys:
             instances_info, frame_instances = self.save_objects(dataset)
             
@@ -556,3 +557,95 @@ class WaymoProcessor(object):
                 os.makedirs(f"{self.save_dir}/{str(i).zfill(3)}/dynamic_masks", exist_ok=True)
             if "objects" in self.process_keys:
                 os.makedirs(f"{self.save_dir}/{str(i).zfill(3)}/instances", exist_ok=True)
+    
+    def debug(self, frame, file_idx, frame_idx):
+        if frame_idx < 40 :
+            return
+        (
+            range_images,
+            camera_projections,
+            seg_labels,
+            range_image_top_pose,
+        ) = parse_range_image_and_camera_projection(frame)
+        range_images_flow, _, _ = parse_range_image_flow_and_camera_projection(frame)
+        (
+            origins,
+            points,
+            flows,
+            cp_points,
+            intensity,
+            elongation,
+            laser_ids,
+        ) = convert_range_image_to_point_cloud_flow(
+            frame,
+            range_images,
+            range_images_flow,
+            camera_projections,
+            range_image_top_pose,
+            ri_index=0,
+        )
+
+        points, cp_points = convert_range_image_to_point_cloud(frame, range_images, camera_projections, range_image_top_pose)
+        cp_points_all = np.concatenate(cp_points, axis=0)
+        cp_points_all_tensor = tf.constant(cp_points_all, dtype=tf.int32)
+        pts3d_all = np.concatenate(points, axis=0)
+
+        for i, image in enumerate(frame.images):
+            pose = np.asarray(frame.pose.transform).reshape(4, 4)
+            timestamp = image.pose_timestamp
+            rgb = tf.image.decode_jpeg(image.image).numpy()
+            calib = frame.context.camera_calibrations[i]
+            cam_to_car = np.asarray(calib.extrinsic.transform).reshape(4, 4)
+            f1, f2, cx, cy, k1, k2, p1, p2, k3 = calib.intrinsic
+            cam_K = np.array([[f1, 0, cx],
+                              [0, f2, cy],
+                              [0, 0, 1]])
+            
+            axes_transformation = np.array(
+                [[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]]
+            )
+
+            W, H = rgb.shape[1], rgb.shape[0]
+
+            ##
+            # mask = tf.equal(cp_points_all_tensor[..., 0], image.name)
+            # cp_points_msk = tf.gather_nd(
+            #     cp_points_all_tensor, tf.where(mask)
+            # ).numpy()
+            # pos2d = cp_points_msk[:, 1:3].round().astype(np.int32)
+            # u, v = pos2d.T
+            # pts3d = pts3d_all[mask.numpy()]
+            # transform = axes_transformation @ np.linalg.inv(cam_to_car) 
+            # points = transform @ np.vstack((pts3d.T, np.ones(pts3d.shape[0])))
+            # points = points[:3, :].T
+            # depth = points[:, 2]
+            ##
+            pts3d = pts3d_all
+            transform = axes_transformation @ np.linalg.inv(cam_to_car) 
+            points = transform @ np.vstack((pts3d.T, np.ones(pts3d.shape[0])))
+            points = points[:3, :].T
+            depth = points[:, 2]
+            u = (points[:, 0] * f1) / points[:, 2] + cx
+            v = (points[:, 1] * f2) / points[:, 2] + cy
+            valid = (u >= 0) & (u < W) & (v >= 0) & (v < H) & (points[:, 2] > 0)
+            u = u[valid].astype(np.int32)
+            v = v[valid].astype(np.int32)
+            depth = points[valid, 2]
+            
+            # make overlayed image
+            overlay = rgb.copy()
+            depth_norm = (depth - depth.min()) / (depth.max() - depth.min())
+            depth_norm = np.clip(depth_norm, 0, 1)
+            import matplotlib.cm as cm
+            depth_norm_color = (cm.viridis(depth_norm)[..., :3] * 255).astype(np.uint8)
+            overlay[v, u] = depth_norm_color
+            for du, dv in [(-1,0), (1,0), (0,-1), (0,1)]:
+                uu = np.clip(u + du, 0, W-1)
+                vv = np.clip(v + dv, 0, H-1)
+                overlay[vv, uu] = depth_norm_color
+            
+            path = (f"{self.save_dir}/{str(file_idx).zfill(3)}/debug/" +
+                    f"{str(frame_idx).zfill(3)}_{str(image.name -1 )}.png")
+        
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            Image.fromarray(overlay).save(path)

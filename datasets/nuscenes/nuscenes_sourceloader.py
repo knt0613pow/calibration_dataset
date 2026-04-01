@@ -15,6 +15,7 @@ from datasets.base.scene_dataset import ModelType
 from datasets.base.lidar_source import SceneLidarSource
 from datasets.base.pixel_source import CameraData, ScenePixelSource
 
+from copy import deepcopy
 logger = logging.getLogger()
 
 # define each class's node type
@@ -382,6 +383,7 @@ class NuScenesLiDARSource(SceneLidarSource):
 
     def load_lidar(self):
         origins, directions, ranges = [], [], []
+        intensities = []
         timesteps = []
 
         accumulated_num_original_rays = 0
@@ -409,7 +411,7 @@ class NuScenesLiDARSource(SceneLidarSource):
             lidar_directions = lidar_directions / lidar_ranges
             lidar_timestamp = torch.ones_like(lidar_ranges).squeeze(-1) * t
             accumulated_num_rays += len(lidar_ranges)
-
+            intensities.append(torch.from_numpy(lidar_info[:, 3]).float())
             origins.append(lidar_origins)
             directions.append(lidar_directions)
             ranges.append(lidar_ranges)
@@ -420,7 +422,10 @@ class NuScenesLiDARSource(SceneLidarSource):
             f"({accumulated_num_rays / accumulated_num_original_rays * 100:.2f}% of "
             f"{accumulated_num_original_rays} original rays)"
         )
-
+        self.origins_per_frame = deepcopy(origins)
+        self.directions_per_frame = deepcopy(directions)
+        self.ranges_per_frame = deepcopy(ranges)
+        self.intensities_per_frame = deepcopy(intensities)
         self.origins = torch.cat(origins, dim=0)
         self.directions = torch.cat(directions, dim=0)
         self.ranges = torch.cat(ranges, dim=0)

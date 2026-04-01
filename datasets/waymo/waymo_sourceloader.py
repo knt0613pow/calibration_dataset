@@ -14,6 +14,7 @@ from pytorch3d.transforms import matrix_to_quaternion
 from datasets.base.scene_dataset import ModelType
 from datasets.base.lidar_source import SceneLidarSource
 from datasets.base.pixel_source import ScenePixelSource, CameraData
+from copy import deepcopy
 
 logger = logging.getLogger()
 
@@ -99,7 +100,7 @@ class WaymoCameraData(CameraData):
             ego_to_worlds.append(ego_to_world)
             # transformation:
             #   (opencv_cam -> waymo_cam -> waymo_ego_vehicle) -> current_world
-            cam2world = ego_to_world @ cam_to_ego
+            cam2world = ego_to_world @ cam_to_ego # (WE @ EC) # (WC)
             cam_to_worlds.append(cam2world)
             intrinsics.append(_intrinsics)
             distortions.append(_distortions)
@@ -378,6 +379,7 @@ class WaymoLiDARSource(SceneLidarSource):
         Load the lidar data of the dataset from the filelist.
         """
         origins, directions, ranges, laser_ids = [], [], [], []
+        intensities = []
         # flow/ground info are used for evaluation only
         flows, flow_classes, grounds = [], [], []
         # in waymo, we simplify timestamps as the time indices
@@ -385,6 +387,7 @@ class WaymoLiDARSource(SceneLidarSource):
 
         accumulated_num_original_rays = 0
         accumulated_num_rays = 0
+        raw_lidar_points_list = []
         for t in trange(
             0, len(self.lidar_filepaths), desc="Loading lidar", dynamic_ncols=True
         ):
@@ -411,6 +414,7 @@ class WaymoLiDARSource(SceneLidarSource):
             lidar_flows = torch.from_numpy(lidar_info[:, 6:9]).float()
             lidar_flow_classes = torch.from_numpy(lidar_info[:, 9]).long()
             ground_labels = torch.from_numpy(lidar_info[:, 10]).long()
+            intensity = torch.from_numpy(lidar_info[:, 11]).float()
             # we don't collect intensities and elongations for now
 
             # select lidar points based on a truncated ego-forward-directional range
@@ -428,7 +432,9 @@ class WaymoLiDARSource(SceneLidarSource):
             lidar_flows = lidar_flows[valid_mask]
             lidar_flow_classes = lidar_flow_classes[valid_mask]
             ground_labels = ground_labels[valid_mask]
+            intensity = intensity[valid_mask]
             # transform lidar points from lidar coordinate system to world coordinate system
+            raw_lidar_points = deepcopy(lidar_points - torch.tensor([1.43, 0 ,2.184]).to(lidar_points.dtype))
             lidar_origins = (
                 self.lidar_to_worlds[t][:3, :3] @ lidar_origins.T
                 + self.lidar_to_worlds[t][:3, 3:4]
@@ -456,6 +462,8 @@ class WaymoLiDARSource(SceneLidarSource):
             grounds.append(ground_labels)
             # we use time indices as the timestamp for waymo dataset
             timesteps.append(lidar_timestamp)
+            intensities.append(intensity)
+            raw_lidar_points_list.append(raw_lidar_points)
 
         logger.info(
             f"Number of lidar rays: {accumulated_num_rays} "
@@ -467,6 +475,11 @@ class WaymoLiDARSource(SceneLidarSource):
         logger.info(f"  truncated_max_range: {self.data_cfg.truncated_max_range}")
         logger.info(f"  truncated_min_range: {self.data_cfg.truncated_min_range}")
 
+        self.origins_per_frame = deepcopy(origins)
+        self.directions_per_frame = deepcopy(directions)
+        self.ranges_per_frame = deepcopy(ranges)
+        self.intensities_per_frame = deepcopy(intensities)
+        self.raw_lidar_points_per_frame = deepcopy(raw_lidar_points_list)
         self.origins = torch.cat(origins, dim=0)
         self.directions = torch.cat(directions, dim=0)
         self.ranges = torch.cat(ranges, dim=0)
@@ -479,6 +492,7 @@ class WaymoLiDARSource(SceneLidarSource):
         self.flows = torch.cat(flows, dim=0) / 10.0
         self.flow_classes = torch.cat(flow_classes, dim=0)
         self.grounds = torch.cat(grounds, dim=0).bool()
+        self.intensities = torch.cat(intensities, dim=0)
 
         # the underscore here is important.
         self._timesteps = torch.cat(timesteps, dim=0)
@@ -528,6 +542,7 @@ class WaymoLiDARSource(SceneLidarSource):
             logger.info(
                 f"[Lidar] {num_bf - self.visible_masks.sum()} out of {num_bf} points are cleared. {self.visible_masks.sum()} points left."
             )
+            self.intensities = self.intensities[self.visible_masks]
             self.visible_masks = None
         else:
             logger.info("[Lidar] No unvisible points to clear.")

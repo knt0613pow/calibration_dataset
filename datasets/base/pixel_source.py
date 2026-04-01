@@ -461,13 +461,13 @@ class CameraData(object):
         self.images = self.images.to(device)
         if self.egocar_mask is not None:
             self.egocar_mask = self.egocar_mask.to(device)
-        if self.dynamic_masks is not None:
+        if getattr(self, "dynamic_masks", None) is not None:
             self.dynamic_masks = self.dynamic_masks.to(device)
-        if self.human_masks is not None:
+        if getattr(self, "human_masks", None) is not None:
             self.human_masks = self.human_masks.to(device)
-        if self.vehicle_masks is not None:
+        if getattr(self, "vehicle_masks", None) is not None:
             self.vehicle_masks = self.vehicle_masks.to(device)
-        if self.sky_masks is not None:
+        if getattr(self, "sky_masks", None) is not None:
             self.sky_masks = self.sky_masks.to(device)
         if self.lidar_depth_maps is not None:
             self.lidar_depth_maps = self.lidar_depth_maps.to(device)
